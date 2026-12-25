@@ -38,6 +38,85 @@ converter_para_utf8() {
   return 1
 }
 
+normalizar_tabelas() {
+  local arquivo="$1"
+  local arquivo_tmp="${arquivo}.tables.tmp"
+
+  awk '
+    function trim(value) {
+      gsub(/^[ \t]+|[ \t]+$/, "", value)
+      return value
+    }
+    function parse_row(line, cells, count) {
+      sub(/^[ \t]*\|/, "", line)
+      sub(/\|[ \t]*$/, "", line)
+      count = split(line, cells, /\|/)
+      for (i = 1; i <= count; i++) cells[i] = trim(cells[i])
+      return count
+    }
+    function is_separator(cells, count, i, cell) {
+      if (count == 0) return 0
+      for (i = 1; i <= count; i++) {
+        cell = cells[i]
+        gsub(/:/, "", cell)
+        if (length(cell) < 3 || cell !~ /^-+$/) return 0
+      }
+      return 1
+    }
+    function write_row(cells, count, use_headers, i, text, part) {
+      text = ""
+      for (i = 1; i <= count; i++) {
+        if (cells[i] == "") continue
+        if (use_headers && i <= header_count && headers[i] != "") {
+          part = headers[i] ": " cells[i]
+        } else {
+          part = cells[i]
+        }
+        text = text (text == "" ? "" : "; ") part
+      }
+      if (text != "") {
+        if (text !~ /[.!?]$/) text = text "."
+        print text
+      }
+    }
+    function copy_cells(source, destination, count, i) {
+      for (i = 1; i <= count; i++) destination[i] = source[i]
+    }
+    /^[ \t]*\|.*\|[ \t]*$/ {
+      row_count = parse_row($0, row)
+      if (is_separator(row, row_count)) {
+        if (pending_count > 0) {
+          header_count = pending_count
+          copy_cells(pending, headers, header_count)
+          pending_count = 0
+          in_table = 1
+        }
+        next
+      }
+      if (in_table) {
+        write_row(row, row_count, 1)
+        next
+      }
+      if (pending_count > 0) write_row(pending, pending_count, 0)
+      pending_count = row_count
+      copy_cells(row, pending, pending_count)
+      next
+    }
+    {
+      if (pending_count > 0) {
+        write_row(pending, pending_count, 0)
+        pending_count = 0
+      }
+      print
+      in_table = 0
+      header_count = 0
+    }
+    END {
+      if (pending_count > 0) write_row(pending, pending_count, 0)
+    }
+  ' "$arquivo" > "$arquivo_tmp" && mv "$arquivo_tmp" "$arquivo"
+}
+
 pos_processamento() {
   local arquivo="$1"
   local idioma="$2"
@@ -62,6 +141,8 @@ pos_processamento() {
       s/^[ \t]*(Continue reading|Ready for more\?|No posts\.|Get the app)[ \t.]*$//i;
       s/[ \t]+/ /g;
     ' "$arquivo"
+
+  normalizar_tabelas "$arquivo"
 
   if [ "$juntar_linhas" = "true" ]; then
     perl -CSD -00 -i -ne \
@@ -106,7 +187,7 @@ else
 fi
 
 if [ "$INPUT_TYPE" = "URL" ] && ! command -v trafilatura >/dev/null 2>&1; then
-  echo "Erro: trafilatura não encontrado. Instale com: pip install trafilatura"
+  echo "Erro: trafilatura não encontrado. Instale com: pipx install trafilatura"
   exit 1
 fi
 
@@ -143,7 +224,7 @@ else
   if [ "$PIPER_LANGUAGE" = "EN" ]; then
     CODE_NOTICE="Code snippet omitted."
   else
-    CODE_NOTICE="Trecho de codigo omitido."
+    CODE_NOTICE="Trecho de c&oacute;digo omitido."
   fi
   perl -0pi -e 's|<pre\b.*?</pre>|<p>'"$CODE_NOTICE"'</p>|gis' "$TMP_HTML"
 
