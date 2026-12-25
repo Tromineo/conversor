@@ -226,7 +226,7 @@ gerar_audio() {
 }
 
 if [ -z "$1" ]; then
-  echo "Uso: $0 <URL|ARQUIVO> [EN|BR] [--dialogo] [--debug]"
+  echo "Uso: $0 <URL|ARQUIVO> [EN|BR] [--dialogo] [--texto] [--debug]"
   echo ""
   echo "  URL      -> Endereço HTTP/HTTPS para baixar e processar"
   echo "  ARQUIVO  -> Caminho para arquivo de texto local"
@@ -234,6 +234,7 @@ if [ -z "$1" ]; then
   echo "  EN  ->  en_US-lessac-medium"
   echo "  BR  ->  pt_BR-faber-medium (padrão)"
   echo "  --dialogo -> lê roteiro local com falas A: e B: (Faber e Cadu)"
+  echo "  --texto -> salva o texto processado sem gerar áudio"
   echo "  --debug -> exibe os detalhes completos dos erros no terminal"
   exit 1
 fi
@@ -243,11 +244,13 @@ TIMESTAMP=$(date +%s)
 DEBUG_MODE=false
 PIPER_LANGUAGE="BR"
 DIALOGUE_MODE=false
+TEXT_ONLY=false
 
 for argument in "${@:2}"; do
   case "${argument^^}" in
     --DEBUG) DEBUG_MODE=true ;;
     --DIALOGO) DIALOGUE_MODE=true ;;
+    --TEXTO) TEXT_ONLY=true ;;
     EN|BR) PIPER_LANGUAGE="${argument^^}" ;;
   esac
 done
@@ -288,12 +291,12 @@ esac
 PIPER_MODEL="${PIPER_MODELS_DIR}/${PIPER_MODEL_NAME}.onnx"
 DIALOGUE_MODEL="${PIPER_MODELS_DIR}/pt_BR-cadu-medium.onnx"
 
-if [ ! -f "$PIPER_MODEL" ]; then
+if [ "$TEXT_ONLY" != true ] && [ ! -f "$PIPER_MODEL" ]; then
   echo "Erro: modelo '$PIPER_MODEL_NAME' não encontrado em $PIPER_MODELS_DIR"
   exit 1
 fi
 
-if [ "$DIALOGUE_MODE" = true ] && [ ! -f "$DIALOGUE_MODEL" ]; then
+if [ "$DIALOGUE_MODE" = true ] && [ "$TEXT_ONLY" != true ] && [ ! -f "$DIALOGUE_MODEL" ]; then
   echo "Erro: modelo de diálogo 'pt_BR-cadu-medium' não encontrado em $PIPER_MODELS_DIR"
   echo "Consulte o README para instalar a voz Cadu."
   exit 1
@@ -357,6 +360,20 @@ log "Pós-processamento concluído."
 if [ ! -s "$OUTPUT_TEXT" ]; then
   log "ERRO: nenhum texto permaneceu após o pós-processamento"
   exit 1
+fi
+
+if [ "$TEXT_ONLY" = true ]; then
+  if [ "$DIALOGUE_MODE" = true ]; then
+    CHUNK_DIR=$(mktemp -d)
+    if ! preparar_dialogo "$OUTPUT_TEXT"; then
+      rm -rf "$CHUNK_DIR"
+      exit 1
+    fi
+    rm -rf "$CHUNK_DIR"
+  fi
+  log "Processo concluído (somente texto)."
+  log "Arquivo de texto: $(pwd)/$OUTPUT_TEXT"
+  exit 0
 fi
 
 CHUNK_DIR=$(mktemp -d)
