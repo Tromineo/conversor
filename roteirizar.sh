@@ -85,7 +85,11 @@ import sys
 source = Path(sys.argv[1]).read_text(encoding="utf-8-sig")
 chunk_dir = Path(sys.argv[2])
 max_chars = int(sys.argv[3])
-paragraphs = [line.strip() for line in source.splitlines() if line.strip()]
+paragraphs = []
+for line in source.splitlines():
+  paragraph = line.strip()
+  if paragraph:
+    paragraphs.append(paragraph)
 if not paragraphs:
     raise SystemExit("Erro: o arquivo não contém texto útil")
 
