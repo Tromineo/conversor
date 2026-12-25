@@ -11,7 +11,7 @@ Script Bash que converte texto para áudio WAV usando o [Piper TTS](https://gith
 - **iconv** — conversão do texto para UTF-8
 - **trafilatura** — extração do artigo a partir do HTML
 - **piper** — conversão de texto para fala (TTS local)
-- **sox** — concatenação dos arquivos WAV gerados por chunk
+- **sox** — concatenação dos arquivos WAV gerados por trecho
 
 Instalação das dependências (Debian/Ubuntu):
 
@@ -150,7 +150,7 @@ Pipeline completo:
 unset ANTHROPIC_API_KEY
 ```
 
-O roteirizador agrupa linhas/parágrafos em partes de até 40.000 caracteres por padrão, valida cada fala no formato `A:`/`B:` e só grava a saída completa quando todas as partes passam. `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_TOKENS` e `ANTHROPIC_CHUNK_CHARS` podem ajustar modelo e limites.
+O roteirizador agrupa linhas/parágrafos em trechos de até 40.000 caracteres por padrão, valida cada fala no formato `A:`/`B:` e só grava a saída completa quando todos os trechos passam. `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_TOKENS` e `ANTHROPIC_TRECHO_CHARS` podem ajustar modelo e limites.
 
 ## Saída
 
@@ -170,8 +170,8 @@ O script salva o texto no diretório atual. No modo de áudio, também gera um W
 4. Substitui blocos de código por um aviso e extrai o artigo com `trafilatura`; tabelas são convertidas em frases com os nomes das colunas
 5. Valida e converte o texto para UTF-8 com `iconv`
 6. Aplica pós-processamento Unicode, preservando os parágrafos
-7. Converte o texto em áudio WAV com `piper` em chunks de parágrafos inteiros
-8. Concatena chunks de áudio com `sox`
+7. Converte o texto em áudio WAV com `piper` em trechos de parágrafos inteiros
+8. Concatena trechos de áudio com `sox`
 
 ### Com Arquivos Locais
 1. Recebe o caminho do arquivo e opcionalmente o idioma do modelo (`EN` ou `BR`)
@@ -180,8 +180,8 @@ O script salva o texto no diretório atual. No modo de áudio, também gera um W
 4. Copia o arquivo de texto para processamento
 5. Valida e converte o texto para UTF-8 com `iconv`
 6. Aplica pós-processamento Unicode e reúne quebras de linha dentro de cada parágrafo
-7. Converte o texto em áudio WAV com `piper` em chunks de parágrafos inteiros
-8. Concatena chunks de áudio com `sox`
+7. Converte o texto em áudio WAV com `piper` em trechos de parágrafos inteiros
+8. Concatena trechos de áudio com `sox`
 
 ### Com `--dialogo`
 1. Recebe um arquivo local de roteiro manual

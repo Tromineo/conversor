@@ -188,7 +188,7 @@ preparar_dialogo() {
       return 1
     fi
 
-    arquivo_fala=$(printf '%s/turn_%04d.txt' "$CHUNK_DIR" "${#TEXT_FILES[@]}")
+    arquivo_fala=$(printf '%s/turn_%04d.txt' "$TRECHO_DIR" "${#TEXT_FILES[@]}")
     printf '%s\n' "$texto" > "$arquivo_fala"
     TEXT_FILES+=("$arquivo_fala")
     MODELS_FOR_TEXT+=("$voz")
@@ -364,45 +364,45 @@ fi
 
 if [ "$TEXT_ONLY" = true ]; then
   if [ "$DIALOGUE_MODE" = true ]; then
-    CHUNK_DIR=$(mktemp -d)
+    TRECHO_DIR=$(mktemp -d)
     if ! preparar_dialogo "$OUTPUT_TEXT"; then
-      rm -rf "$CHUNK_DIR"
+      rm -rf "$TRECHO_DIR"
       exit 1
     fi
-    rm -rf "$CHUNK_DIR"
+    rm -rf "$TRECHO_DIR"
   fi
   log "Processo concluído (somente texto)."
   log "Arquivo de texto: $(pwd)/$OUTPUT_TEXT"
   exit 0
 fi
 
-CHUNK_DIR=$(mktemp -d)
+TRECHO_DIR=$(mktemp -d)
 TEXT_FILES=()
 MODELS_FOR_TEXT=()
 if [ "$DIALOGUE_MODE" = true ]; then
   if ! preparar_dialogo "$OUTPUT_TEXT"; then
-    rm -rf "$CHUNK_DIR"
+    rm -rf "$TRECHO_DIR"
     exit 1
   fi
 else
-  CHUNK_PARAGRAPH_LINES=false
+  TRECHO_PARAGRAPH_LINES=false
   if [ "$INPUT_TYPE" = "URL" ]; then
-    CHUNK_PARAGRAPH_LINES=true
+    TRECHO_PARAGRAPH_LINES=true
   fi
-  awk -v paragraph_lines="$CHUNK_PARAGRAPH_LINES" -v output_dir="$CHUNK_DIR" -v max_bytes=5000 '
+  awk -v paragraph_lines="$TRECHO_PARAGRAPH_LINES" -v output_dir="$TRECHO_DIR" -v max_bytes=5000 '
     function write_paragraph(text, paragraph_bytes, filename) {
       if (text == "") return
       paragraph_bytes = length(text)
-      if (chunk_bytes > 0 && chunk_bytes + paragraph_bytes > max_bytes) {
-        chunk_number++
-        chunk_bytes = 0
+      if (trecho_bytes > 0 && trecho_bytes + paragraph_bytes > max_bytes) {
+        trecho_number++
+        trecho_bytes = 0
       }
-      filename = sprintf("%s/chunk_%04d", output_dir, chunk_number)
+      filename = sprintf("%s/trecho_%04d", output_dir, trecho_number)
       print text >> filename
       print "" >> filename
-      chunk_bytes += paragraph_bytes
+      trecho_bytes += paragraph_bytes
     }
-    BEGIN { chunk_number = 1; chunk_bytes = 0 }
+    BEGIN { trecho_number = 1; trecho_bytes = 0 }
     paragraph_lines == "true" {
       if ($0 !~ /^[[:space:]]*$/) write_paragraph($0)
       next
@@ -418,31 +418,31 @@ else
     END { write_paragraph(paragraph) }
   ' "$OUTPUT_TEXT"
 
-  CHUNK_FILES=("${CHUNK_DIR}"/chunk_*)
-  if [ ! -f "${CHUNK_FILES[0]}" ]; then
+  TRECHO_FILES=("${TRECHO_DIR}"/trecho_*)
+  if [ ! -f "${TRECHO_FILES[0]}" ]; then
     log "ERRO: não foi possível dividir o texto em parágrafos"
-    rm -rf "$CHUNK_DIR"
+    rm -rf "$TRECHO_DIR"
     exit 1
   fi
-  TEXT_FILES=("${CHUNK_FILES[@]}")
-  for chunk in "${TEXT_FILES[@]}"; do
+  TEXT_FILES=("${TRECHO_FILES[@]}")
+  for trecho in "${TEXT_FILES[@]}"; do
     MODELS_FOR_TEXT+=("$PIPER_MODEL")
   done
 fi
 
-TOTAL_CHUNKS=${#TEXT_FILES[@]}
-CHUNK_WAVS=()
+TOTAL_TRECHOS=${#TEXT_FILES[@]}
+TRECHO_WAVS=()
 PROCESSED=0
 
-log "Convertendo texto em áudio ($TOTAL_CHUNKS segmentos)..."
+log "Convertendo texto em áudio ($TOTAL_TRECHOS segmentos)..."
 
 for text_index in "${!TEXT_FILES[@]}"; do
-  chunk="${TEXT_FILES[$text_index]}"
+  trecho="${TEXT_FILES[$text_index]}"
   model="${MODELS_FOR_TEXT[$text_index]}"
-  chunk_wav=$(printf '%s/audio_%04d.wav' "$CHUNK_DIR" "$text_index")
-  chunk_error="${chunk}.err"
+  trecho_wav=$(printf '%s/audio_%04d.wav' "$TRECHO_DIR" "$text_index")
+  trecho_error="${trecho}.err"
 
-  if gerar_audio "$chunk" "$model" "$chunk_wav" "$chunk_error"; then
+  if gerar_audio "$trecho" "$model" "$trecho_wav" "$trecho_error"; then
     piper_status=0
   else
     piper_status=$?
@@ -450,15 +450,15 @@ for text_index in "${!TEXT_FILES[@]}"; do
   if [ "$piper_status" -ne 0 ]; then
     printf "\n"
     if [ "$piper_status" -ne 65 ]; then
-      log "ERRO: falha ao gerar áudio para $(basename "$chunk") (código de saída: $piper_status)"
+      log "ERRO: falha ao gerar áudio para $(basename "$trecho") (código de saída: $piper_status)"
     fi
-    if [ -s "$chunk_error" ]; then
+    if [ -s "$trecho_error" ]; then
       while IFS= read -r error_line; do
         log_file "piper: $error_line"
         if [ "$DEBUG_MODE" = true ]; then
           echo "piper: $error_line"
         fi
-      done < "$chunk_error"
+      done < "$trecho_error"
     else
       log_file "piper: nenhum detalhe foi retornado no stderr"
       if [ "$DEBUG_MODE" = true ]; then
@@ -466,12 +466,12 @@ for text_index in "${!TEXT_FILES[@]}"; do
       fi
     fi
     echo "Erro ao gerar áudio. Consulte o log: $LOG_FILE"
-    rm -rf "$CHUNK_DIR"
+    rm -rf "$TRECHO_DIR"
     exit 1
   fi
-  CHUNK_WAVS+=("$chunk_wav")
+  TRECHO_WAVS+=("$trecho_wav")
   PROCESSED=$((PROCESSED + 1))
-  PERCENT=$(( PROCESSED * 100 / TOTAL_CHUNKS ))
+  PERCENT=$(( PROCESSED * 100 / TOTAL_TRECHOS ))
   FILLED=$(( PERCENT / 2 ))
   BAR=""
   for ((k=0; k<50; k++)); do
@@ -482,25 +482,25 @@ done
 
 printf "\n"
 
-SOX_INPUTS=("${CHUNK_WAVS[@]}")
-if [ "$DIALOGUE_MODE" = true ] && [ "$TOTAL_CHUNKS" -gt 1 ]; then
-  pause_wav="${CHUNK_DIR}/dialogue_pause.wav"
-  pause_error="${CHUNK_DIR}/pause.err"
+SOX_INPUTS=("${TRECHO_WAVS[@]}")
+if [ "$DIALOGUE_MODE" = true ] && [ "$TOTAL_TRECHOS" -gt 1 ]; then
+  pause_wav="${TRECHO_DIR}/dialogue_pause.wav"
+  pause_error="${TRECHO_DIR}/pause.err"
   if ! sox -n -r 22050 -c 1 "$pause_wav" trim 0.0 0.4 2>"$pause_error"; then
     log "ERRO: falha ao criar a pausa entre as falas"
-    rm -rf "$CHUNK_DIR"
+    rm -rf "$TRECHO_DIR"
     exit 1
   fi
   SOX_INPUTS=()
-  for audio_index in "${!CHUNK_WAVS[@]}"; do
-    SOX_INPUTS+=("${CHUNK_WAVS[$audio_index]}")
-    if [ "$audio_index" -lt "$((TOTAL_CHUNKS - 1))" ]; then
+  for audio_index in "${!TRECHO_WAVS[@]}"; do
+    SOX_INPUTS+=("${TRECHO_WAVS[$audio_index]}")
+    if [ "$audio_index" -lt "$((TOTAL_TRECHOS - 1))" ]; then
       SOX_INPUTS+=("$pause_wav")
     fi
   done
 fi
 
-sox_error="${CHUNK_DIR}/sox.err"
+sox_error="${TRECHO_DIR}/sox.err"
 if [ "$DEBUG_MODE" = true ]; then
   printf 'DEBUG: sox'
   printf ' %q' "${SOX_INPUTS[@]}" "$OUTPUT_AUDIO"
@@ -509,7 +509,7 @@ fi
 sox "${SOX_INPUTS[@]}" "$OUTPUT_AUDIO" 2>"$sox_error"
 sox_status=$?
 if [ "$sox_status" -ne 0 ]; then
-  log "ERRO: falha ao combinar os chunks em áudio (código de saída: $sox_status)"
+  log "ERRO: falha ao combinar os trechos em áudio (código de saída: $sox_status)"
   if [ -s "$sox_error" ]; then
     while IFS= read -r error_line; do
       log_file "sox: $error_line"
@@ -523,10 +523,10 @@ if [ "$sox_status" -ne 0 ]; then
       echo "sox: nenhum detalhe foi retornado no stderr"
     fi
   fi
-  rm -rf "$CHUNK_DIR"
+  rm -rf "$TRECHO_DIR"
   exit 1
 fi
-rm -rf "$CHUNK_DIR"
+rm -rf "$TRECHO_DIR"
 
 if [ ! -f "$OUTPUT_AUDIO" ]; then
   log "ERRO: falha ao gerar o arquivo de áudio final"
