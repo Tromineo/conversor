@@ -2,6 +2,8 @@
 
 PIPER_MODELS_DIR="${HOME}/.local/share/piper"
 LOG_FILE="/tmp/conversor_$(date +%s).log"
+RAIZ_PROJETO="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+DIR_ARTEFATOS="${RAIZ_PROJETO}/storage/artifacts"
 
 log() {
   local msg="[$(date '+%Y-%m-%d %H:%M:%S')] $*"
@@ -151,6 +153,43 @@ pos_processamento() {
   fi
 }
 
+# Define DIR_GERACAO. Um arquivo que já está em gen-*/text continua na mesma
+# geração; qualquer outra entrada abre uma nova em AAAA/MM/DD/gen-xxxxx.
+preparar_geracao() {
+  local entrada=""
+  local dir_data=""
+  local tentativa=0
+
+  if [ "$INPUT_TYPE" = "FILE" ]; then
+    entrada=$(readlink -f "$INPUT")
+    if [[ "$entrada" =~ ^(.*/[0-9]{4}/[0-9]{2}/[0-9]{2}/gen-[0-9a-f]{5})/text/[^/]+$ ]] &&
+      [[ "${BASH_REMATCH[1]}" == "$DIR_ARTEFATOS"/* ]]; then
+      DIR_GERACAO="${BASH_REMATCH[1]}"
+      mkdir -p "$DIR_GERACAO/audio"
+      return
+    fi
+  fi
+
+  dir_data="${DIR_ARTEFATOS}/$(date +%Y/%m/%d)"
+  mkdir -p "$dir_data" || return 1
+  # mkdir sem -p falha se a pasta existir, evitando colisão entre execuções
+  for ((tentativa=0; tentativa<20; tentativa++)); do
+    DIR_GERACAO=$(printf '%s/gen-%05x' "$dir_data" "$(( (RANDOM << 15 | RANDOM) & 0xfffff ))")
+    if mkdir "$DIR_GERACAO" 2>/dev/null; then
+      mkdir "$DIR_GERACAO/text" "$DIR_GERACAO/audio"
+      return
+    fi
+  done
+  return 1
+}
+
+# Remove a geração se a execução terminou sem produzir nenhum arquivo
+limpar_geracao_vazia() {
+  if [ -z "$(find "$DIR_GERACAO" -type f -print -quit 2>/dev/null)" ]; then
+    rmdir "$DIR_GERACAO/text" "$DIR_GERACAO/audio" "$DIR_GERACAO" 2>/dev/null
+  fi
+}
+
 trim_text() {
   local text="$1"
   text="${text#"${text%%[![:space:]]*}"}"
@@ -282,8 +321,6 @@ if [ "$INPUT_TYPE" = "URL" ] && ! command -v trafilatura >/dev/null 2>&1; then
 fi
 
 TMP_HTML="/tmp/page_$TIMESTAMP.html"
-OUTPUT_TEXT="${DOMAIN}_$TIMESTAMP.txt"
-OUTPUT_AUDIO="${DOMAIN}_$TIMESTAMP.wav"
 case "$PIPER_LANGUAGE" in
   EN) PIPER_MODEL_NAME="en_US-lessac-medium" ;;
   BR|*) PIPER_MODEL_NAME="pt_BR-faber-medium" ;;
@@ -301,6 +338,14 @@ if [ "$DIALOGUE_MODE" = true ] && [ "$TEXT_ONLY" != true ] && [ ! -f "$DIALOGUE_
   echo "Consulte o README para instalar a voz Cadu."
   exit 1
 fi
+
+if ! preparar_geracao; then
+  log "ERRO: não foi possível criar a pasta da geração em $DIR_ARTEFATOS"
+  exit 1
+fi
+trap limpar_geracao_vazia EXIT
+OUTPUT_TEXT="${DIR_GERACAO}/text/${DOMAIN}_$TIMESTAMP.txt"
+OUTPUT_AUDIO="${DIR_GERACAO}/audio/${DOMAIN}_$TIMESTAMP.wav"
 
 if [ "$INPUT_TYPE" = "FILE" ]; then
   echo "Lendo arquivo local..."
@@ -372,7 +417,7 @@ if [ "$TEXT_ONLY" = true ]; then
     rm -rf "$TRECHO_DIR"
   fi
   log "Processo concluído (somente texto)."
-  log "Arquivo de texto: $(pwd)/$OUTPUT_TEXT"
+  log "Arquivo de texto: $OUTPUT_TEXT"
   exit 0
 fi
 
@@ -534,5 +579,5 @@ if [ ! -f "$OUTPUT_AUDIO" ]; then
 fi
 
 log "Processo concluído!"
-log "Arquivo de texto: $(pwd)/$OUTPUT_TEXT"
-log "Arquivo de áudio: $(pwd)/$OUTPUT_AUDIO"
+log "Arquivo de texto: $OUTPUT_TEXT"
+log "Arquivo de áudio: $OUTPUT_AUDIO"

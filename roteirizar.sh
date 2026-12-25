@@ -1,4 +1,4 @@
-]#!/usr/bin/env bash
+#!/usr/bin/env bash
 
 set -Eeuo pipefail
 
@@ -107,7 +107,7 @@ for par in pars:
 if atual:
     trechos.append("\n".join(atual))
 
-  for idx, trecho in enumerate(trechos, 1):
+for idx, trecho in enumerate(trechos, 1):
     (dir_trechos / f"trecho_{idx:04d}.txt").write_text(trecho, encoding="utf-8")
 PY
 
