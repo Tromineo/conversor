@@ -151,14 +151,89 @@ pos_processamento() {
   fi
 }
 
+trim_text() {
+  local text="$1"
+  text="${text#"${text%%[![:space:]]*}"}"
+  text="${text%"${text##*[![:space:]]}"}"
+  printf '%s' "$text"
+}
+
+preparar_dialogo() {
+  local arquivo="$1"
+  local linha=""
+  local texto=""
+  local voz=""
+  local numero_linha=0
+  local arquivo_fala=""
+
+  TEXT_FILES=()
+  MODELS_FOR_TEXT=()
+
+  while IFS= read -r linha || [[ -n "$linha" ]]; do
+    numero_linha=$((numero_linha + 1))
+    linha=$(trim_text "$linha")
+    [[ -z "$linha" ]] && continue
+
+    case "$linha" in
+      A:*) voz="$PIPER_MODEL"; texto=$(trim_text "${linha#A:}") ;;
+      B:*) voz="$DIALOGUE_MODEL"; texto=$(trim_text "${linha#B:}") ;;
+      *)
+        log "ERRO: linha $numero_linha deve começar com A: ou B:"
+        return 1
+        ;;
+    esac
+
+    if [ -z "$texto" ]; then
+      log "ERRO: fala vazia na linha $numero_linha"
+      return 1
+    fi
+
+    arquivo_fala=$(printf '%s/turn_%04d.txt' "$CHUNK_DIR" "${#TEXT_FILES[@]}")
+    printf '%s\n' "$texto" > "$arquivo_fala"
+    TEXT_FILES+=("$arquivo_fala")
+    MODELS_FOR_TEXT+=("$voz")
+  done < "$arquivo"
+
+  if [ "${#TEXT_FILES[@]}" -eq 0 ]; then
+    log "ERRO: o roteiro não contém falas A: ou B:"
+    return 1
+  fi
+}
+
+gerar_audio() {
+  local arquivo_texto="$1"
+  local modelo="$2"
+  local arquivo_saida="$3"
+  local arquivo_erro="$4"
+  local arquivo_utf8="${arquivo_saida}.utf8"
+  local status=0
+
+  if ! iconv -f UTF-8 -t UTF-8 "$arquivo_texto" > "$arquivo_utf8" 2>/dev/null; then
+    log "ERRO: texto $(basename "$arquivo_texto") não está em UTF-8 válido"
+    rm -f "$arquivo_utf8"
+    return 65
+  fi
+
+  if [ "$DEBUG_MODE" = true ]; then
+    printf 'DEBUG: piper --model %q --output_file %q < %q 2> %q\n' \
+      "$modelo" "$arquivo_saida" "$arquivo_utf8" "$arquivo_erro"
+  fi
+
+  piper --model "$modelo" --output_file "$arquivo_saida" < "$arquivo_utf8" 2>"$arquivo_erro"
+  status=$?
+  rm -f "$arquivo_utf8"
+  return "$status"
+}
+
 if [ -z "$1" ]; then
-  echo "Uso: $0 <URL|ARQUIVO> [EN|BR] [--debug]"
+  echo "Uso: $0 <URL|ARQUIVO> [EN|BR] [--dialogo] [--debug]"
   echo ""
   echo "  URL      -> Endereço HTTP/HTTPS para baixar e processar"
   echo "  ARQUIVO  -> Caminho para arquivo de texto local"
   echo ""
   echo "  EN  ->  en_US-lessac-medium"
   echo "  BR  ->  pt_BR-faber-medium (padrão)"
+  echo "  --dialogo -> lê roteiro local com falas A: e B: (Faber e Cadu)"
   echo "  --debug -> exibe os detalhes completos dos erros no terminal"
   exit 1
 fi
@@ -167,10 +242,12 @@ INPUT="$1"
 TIMESTAMP=$(date +%s)
 DEBUG_MODE=false
 PIPER_LANGUAGE="BR"
+DIALOGUE_MODE=false
 
 for argument in "${@:2}"; do
   case "${argument^^}" in
     --DEBUG) DEBUG_MODE=true ;;
+    --DIALOGO) DIALOGUE_MODE=true ;;
     EN|BR) PIPER_LANGUAGE="${argument^^}" ;;
   esac
 done
@@ -186,6 +263,16 @@ else
   DOMAIN=$(echo "$INPUT" | awk -F/ '{print $3}')
 fi
 
+if [ "$DIALOGUE_MODE" = true ] && [ "$INPUT_TYPE" != "FILE" ]; then
+  echo "Erro: --dialogo requer um arquivo local de roteiro com falas A: e B:"
+  exit 1
+fi
+
+if [ "$DIALOGUE_MODE" = true ] && [ "$PIPER_LANGUAGE" != "BR" ]; then
+  echo "Erro: --dialogo aceita apenas português brasileiro; remova EN."
+  exit 1
+fi
+
 if [ "$INPUT_TYPE" = "URL" ] && ! command -v trafilatura >/dev/null 2>&1; then
   echo "Erro: trafilatura não encontrado. Instale com: pipx install trafilatura"
   exit 1
@@ -199,9 +286,16 @@ case "$PIPER_LANGUAGE" in
   BR|*) PIPER_MODEL_NAME="pt_BR-faber-medium" ;;
 esac
 PIPER_MODEL="${PIPER_MODELS_DIR}/${PIPER_MODEL_NAME}.onnx"
+DIALOGUE_MODEL="${PIPER_MODELS_DIR}/pt_BR-cadu-medium.onnx"
 
 if [ ! -f "$PIPER_MODEL" ]; then
   echo "Erro: modelo '$PIPER_MODEL_NAME' não encontrado em $PIPER_MODELS_DIR"
+  exit 1
+fi
+
+if [ "$DIALOGUE_MODE" = true ] && [ ! -f "$DIALOGUE_MODEL" ]; then
+  echo "Erro: modelo de diálogo 'pt_BR-cadu-medium' não encontrado em $PIPER_MODELS_DIR"
+  echo "Consulte o README para instalar a voz Cadu."
   exit 1
 fi
 
@@ -249,10 +343,14 @@ if [ "$INPUT_TYPE" = "URL" ] && [ -f "$TMP_HTML" ]; then
 fi
 
 log "Pós-processando texto..."
-if [ "$INPUT_TYPE" = "URL" ]; then
-  pos_processamento "$OUTPUT_TEXT" "$PIPER_LANGUAGE" false
+if [ "$DIALOGUE_MODE" = true ]; then
+  log "Preservando o roteiro e os rótulos A:/B:."
 else
-  pos_processamento "$OUTPUT_TEXT" "$PIPER_LANGUAGE" true
+  if [ "$INPUT_TYPE" = "URL" ]; then
+    pos_processamento "$OUTPUT_TEXT" "$PIPER_LANGUAGE" false
+  else
+    pos_processamento "$OUTPUT_TEXT" "$PIPER_LANGUAGE" true
+  fi
 fi
 log "Pós-processamento concluído."
 
@@ -262,72 +360,81 @@ if [ ! -s "$OUTPUT_TEXT" ]; then
 fi
 
 CHUNK_DIR=$(mktemp -d)
-CHUNK_PARAGRAPH_LINES=false
-if [ "$INPUT_TYPE" = "URL" ]; then
-  CHUNK_PARAGRAPH_LINES=true
-fi
-awk -v paragraph_lines="$CHUNK_PARAGRAPH_LINES" -v output_dir="$CHUNK_DIR" -v max_bytes=5000 '
-  function write_paragraph(text, paragraph_bytes, filename) {
-    if (text == "") return
-    paragraph_bytes = length(text)
-    if (chunk_bytes > 0 && chunk_bytes + paragraph_bytes > max_bytes) {
-      chunk_number++
-      chunk_bytes = 0
-    }
-    filename = sprintf("%s/chunk_%04d", output_dir, chunk_number)
-    print text >> filename
-    print "" >> filename
-    chunk_bytes += paragraph_bytes
-  }
-  BEGIN { chunk_number = 1; chunk_bytes = 0 }
-  paragraph_lines == "true" {
-    if ($0 !~ /^[[:space:]]*$/) write_paragraph($0)
-    next
-  }
-  /^[[:space:]]*$/ {
-    write_paragraph(paragraph)
-    paragraph = ""
-    next
-  }
-  {
-    paragraph = paragraph ? paragraph " " $0 : $0
-  }
-  END { write_paragraph(paragraph) }
-' "$OUTPUT_TEXT"
-
-CHUNK_FILES=("${CHUNK_DIR}"/chunk_*)
-TOTAL_CHUNKS=${#CHUNK_FILES[@]}
-if [ ! -f "${CHUNK_FILES[0]}" ]; then
-  log "ERRO: não foi possível dividir o texto em parágrafos"
-  rm -rf "$CHUNK_DIR"
-  exit 1
-fi
-CHUNK_WAVS=()
-PROCESSED=0
-
-log "Convertendo texto em áudio ($TOTAL_CHUNKS chunks)..."
-
-for chunk in "${CHUNK_FILES[@]}"; do
-  chunk_wav="${chunk}.wav"
-  chunk_error="${chunk}.err"
-  chunk_utf8="${chunk}.utf8"
-
-  if ! iconv -f UTF-8 -t UTF-8 "$chunk" > "$chunk_utf8" 2>/dev/null; then
-    log "ERRO: chunk $(basename "$chunk") não está em UTF-8 válido"
+TEXT_FILES=()
+MODELS_FOR_TEXT=()
+if [ "$DIALOGUE_MODE" = true ]; then
+  if ! preparar_dialogo "$OUTPUT_TEXT"; then
     rm -rf "$CHUNK_DIR"
     exit 1
   fi
-
-  if [ "$DEBUG_MODE" = true ]; then
-    printf 'DEBUG: piper --model %q --output_file %q < %q 2> %q\n' \
-      "$PIPER_MODEL" "$chunk_wav" "$chunk_utf8" "$chunk_error"
+else
+  CHUNK_PARAGRAPH_LINES=false
+  if [ "$INPUT_TYPE" = "URL" ]; then
+    CHUNK_PARAGRAPH_LINES=true
   fi
-  piper --model "$PIPER_MODEL" --output_file "$chunk_wav" < "$chunk_utf8" 2>"$chunk_error"
-  piper_status=$?
-  rm -f "$chunk_utf8"
+  awk -v paragraph_lines="$CHUNK_PARAGRAPH_LINES" -v output_dir="$CHUNK_DIR" -v max_bytes=5000 '
+    function write_paragraph(text, paragraph_bytes, filename) {
+      if (text == "") return
+      paragraph_bytes = length(text)
+      if (chunk_bytes > 0 && chunk_bytes + paragraph_bytes > max_bytes) {
+        chunk_number++
+        chunk_bytes = 0
+      }
+      filename = sprintf("%s/chunk_%04d", output_dir, chunk_number)
+      print text >> filename
+      print "" >> filename
+      chunk_bytes += paragraph_bytes
+    }
+    BEGIN { chunk_number = 1; chunk_bytes = 0 }
+    paragraph_lines == "true" {
+      if ($0 !~ /^[[:space:]]*$/) write_paragraph($0)
+      next
+    }
+    /^[[:space:]]*$/ {
+      write_paragraph(paragraph)
+      paragraph = ""
+      next
+    }
+    {
+      paragraph = paragraph ? paragraph " " $0 : $0
+    }
+    END { write_paragraph(paragraph) }
+  ' "$OUTPUT_TEXT"
+
+  CHUNK_FILES=("${CHUNK_DIR}"/chunk_*)
+  if [ ! -f "${CHUNK_FILES[0]}" ]; then
+    log "ERRO: não foi possível dividir o texto em parágrafos"
+    rm -rf "$CHUNK_DIR"
+    exit 1
+  fi
+  TEXT_FILES=("${CHUNK_FILES[@]}")
+  for chunk in "${TEXT_FILES[@]}"; do
+    MODELS_FOR_TEXT+=("$PIPER_MODEL")
+  done
+fi
+
+TOTAL_CHUNKS=${#TEXT_FILES[@]}
+CHUNK_WAVS=()
+PROCESSED=0
+
+log "Convertendo texto em áudio ($TOTAL_CHUNKS segmentos)..."
+
+for text_index in "${!TEXT_FILES[@]}"; do
+  chunk="${TEXT_FILES[$text_index]}"
+  model="${MODELS_FOR_TEXT[$text_index]}"
+  chunk_wav=$(printf '%s/audio_%04d.wav' "$CHUNK_DIR" "$text_index")
+  chunk_error="${chunk}.err"
+
+  if gerar_audio "$chunk" "$model" "$chunk_wav" "$chunk_error"; then
+    piper_status=0
+  else
+    piper_status=$?
+  fi
   if [ "$piper_status" -ne 0 ]; then
     printf "\n"
-    log "ERRO: falha ao gerar áudio para o chunk $(basename "$chunk") (código de saída: $piper_status)"
+    if [ "$piper_status" -ne 65 ]; then
+      log "ERRO: falha ao gerar áudio para $(basename "$chunk") (código de saída: $piper_status)"
+    fi
     if [ -s "$chunk_error" ]; then
       while IFS= read -r error_line; do
         log_file "piper: $error_line"
@@ -358,13 +465,31 @@ done
 
 printf "\n"
 
+SOX_INPUTS=("${CHUNK_WAVS[@]}")
+if [ "$DIALOGUE_MODE" = true ] && [ "$TOTAL_CHUNKS" -gt 1 ]; then
+  pause_wav="${CHUNK_DIR}/dialogue_pause.wav"
+  pause_error="${CHUNK_DIR}/pause.err"
+  if ! sox -n -r 22050 -c 1 "$pause_wav" trim 0.0 0.4 2>"$pause_error"; then
+    log "ERRO: falha ao criar a pausa entre as falas"
+    rm -rf "$CHUNK_DIR"
+    exit 1
+  fi
+  SOX_INPUTS=()
+  for audio_index in "${!CHUNK_WAVS[@]}"; do
+    SOX_INPUTS+=("${CHUNK_WAVS[$audio_index]}")
+    if [ "$audio_index" -lt "$((TOTAL_CHUNKS - 1))" ]; then
+      SOX_INPUTS+=("$pause_wav")
+    fi
+  done
+fi
+
 sox_error="${CHUNK_DIR}/sox.err"
 if [ "$DEBUG_MODE" = true ]; then
   printf 'DEBUG: sox'
-  printf ' %q' "${CHUNK_WAVS[@]}" "$OUTPUT_AUDIO"
+  printf ' %q' "${SOX_INPUTS[@]}" "$OUTPUT_AUDIO"
   printf ' 2> %q\n' "$sox_error"
 fi
-sox "${CHUNK_WAVS[@]}" "$OUTPUT_AUDIO" 2>"$sox_error"
+sox "${SOX_INPUTS[@]}" "$OUTPUT_AUDIO" 2>"$sox_error"
 sox_status=$?
 if [ "$sox_status" -ne 0 ]; then
   log "ERRO: falha ao combinar os chunks em áudio (código de saída: $sox_status)"
