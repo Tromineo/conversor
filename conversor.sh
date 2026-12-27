@@ -1,6 +1,8 @@
 #!/bin/bash
 
 PIPER_MODELS_DIR="${HOME}/.local/share/piper"
+# A voz LibriTTS reúne 904 locutores, numerados de 0 a 903
+LOCUTOR_EN="${CONVERSOR_LOCUTOR_EN:-0}"
 LOG_FILE="/tmp/conversor_$(date +%s).log"
 RAIZ_PROJETO="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 DIR_ARTEFATOS="${RAIZ_PROJETO}/storage/artifacts"
@@ -246,6 +248,11 @@ gerar_audio() {
   local arquivo_erro="$4"
   local arquivo_utf8="${arquivo_saida}.utf8"
   local status=0
+  local opcoes_voz=()
+
+  if [[ "$modelo" == */en_US-libritts-high.onnx ]]; then
+    opcoes_voz=(--speaker "$LOCUTOR_EN")
+  fi
 
   if ! iconv -f UTF-8 -t UTF-8 "$arquivo_texto" > "$arquivo_utf8" 2>/dev/null; then
     log "ERRO: texto $(basename "$arquivo_texto") não está em UTF-8 válido"
@@ -254,11 +261,13 @@ gerar_audio() {
   fi
 
   if [ "$DEBUG_MODE" = true ]; then
-    printf 'DEBUG: piper --model %q --output_file %q < %q 2> %q\n' \
-      "$modelo" "$arquivo_saida" "$arquivo_utf8" "$arquivo_erro"
+    printf 'DEBUG: piper --model %q' "$modelo"
+    [ "${#opcoes_voz[@]}" -eq 0 ] || printf ' %q' "${opcoes_voz[@]}"
+    printf ' --output_file %q < %q 2> %q\n' \
+      "$arquivo_saida" "$arquivo_utf8" "$arquivo_erro"
   fi
 
-  piper --model "$modelo" --output_file "$arquivo_saida" < "$arquivo_utf8" 2>"$arquivo_erro"
+  piper --model "$modelo" "${opcoes_voz[@]}" --output_file "$arquivo_saida" < "$arquivo_utf8" 2>"$arquivo_erro"
   status=$?
   rm -f "$arquivo_utf8"
   return "$status"
@@ -270,9 +279,10 @@ if [ -z "$1" ]; then
   echo "  URL      -> Endereço HTTP/HTTPS para baixar e processar"
   echo "  ARQUIVO  -> Caminho para arquivo de texto local"
   echo ""
-  echo "  EN  ->  en_US-lessac-medium"
+  echo "  EN  ->  en_US-libritts-high (locutor: CONVERSOR_LOCUTOR_EN, 0 a 903)"
   echo "  BR  ->  pt_BR-faber-medium (padrão)"
-  echo "  --dialogo -> lê roteiro local com falas A: e B: (Faber e Cadu)"
+  echo "  --dialogo -> lê roteiro local com falas A: e B:"
+  echo "               (BR: Faber e Cadu; EN: LibriTTS e Bryce)"
   echo "  --texto -> salva o texto processado sem gerar áudio"
   echo "  --debug -> exibe os detalhes completos dos erros no terminal"
   exit 1
@@ -294,6 +304,11 @@ for argument in "${@:2}"; do
   esac
 done
 
+if [ "$PIPER_LANGUAGE" = "EN" ] && ! [[ "$LOCUTOR_EN" =~ ^(0|[1-9][0-9]?|[1-8][0-9]{2}|90[0-3])$ ]]; then
+  echo "Erro: CONVERSOR_LOCUTOR_EN deve ser um número de 0 a 903"
+  exit 1
+fi
+
 # Detectar se é arquivo local ou URL
 if [ -f "$INPUT" ]; then
   # É um arquivo local
@@ -310,11 +325,6 @@ if [ "$DIALOGUE_MODE" = true ] && [ "$INPUT_TYPE" != "FILE" ]; then
   exit 1
 fi
 
-if [ "$DIALOGUE_MODE" = true ] && [ "$PIPER_LANGUAGE" != "BR" ]; then
-  echo "Erro: --dialogo aceita apenas português brasileiro; remova EN."
-  exit 1
-fi
-
 if [ "$INPUT_TYPE" = "URL" ] && ! command -v trafilatura >/dev/null 2>&1; then
   echo "Erro: trafilatura não encontrado. Instale com: pipx install trafilatura"
   exit 1
@@ -322,11 +332,17 @@ fi
 
 TMP_HTML="/tmp/page_$TIMESTAMP.html"
 case "$PIPER_LANGUAGE" in
-  EN) PIPER_MODEL_NAME="en_US-lessac-medium" ;;
-  BR|*) PIPER_MODEL_NAME="pt_BR-faber-medium" ;;
+  EN)
+    PIPER_MODEL_NAME="en_US-libritts-high"
+    DIALOGUE_MODEL_NAME="en_US-bryce-medium"
+    ;;
+  BR|*)
+    PIPER_MODEL_NAME="pt_BR-faber-medium"
+    DIALOGUE_MODEL_NAME="pt_BR-cadu-medium"
+    ;;
 esac
 PIPER_MODEL="${PIPER_MODELS_DIR}/${PIPER_MODEL_NAME}.onnx"
-DIALOGUE_MODEL="${PIPER_MODELS_DIR}/pt_BR-cadu-medium.onnx"
+DIALOGUE_MODEL="${PIPER_MODELS_DIR}/${DIALOGUE_MODEL_NAME}.onnx"
 
 if [ "$TEXT_ONLY" != true ] && [ ! -f "$PIPER_MODEL" ]; then
   echo "Erro: modelo '$PIPER_MODEL_NAME' não encontrado em $PIPER_MODELS_DIR"
@@ -334,8 +350,8 @@ if [ "$TEXT_ONLY" != true ] && [ ! -f "$PIPER_MODEL" ]; then
 fi
 
 if [ "$DIALOGUE_MODE" = true ] && [ "$TEXT_ONLY" != true ] && [ ! -f "$DIALOGUE_MODEL" ]; then
-  echo "Erro: modelo de diálogo 'pt_BR-cadu-medium' não encontrado em $PIPER_MODELS_DIR"
-  echo "Consulte o README para instalar a voz Cadu."
+  echo "Erro: modelo de diálogo '$DIALOGUE_MODEL_NAME' não encontrado em $PIPER_MODELS_DIR"
+  echo "Execute ./setup.sh para instalar as vozes."
   exit 1
 fi
 
