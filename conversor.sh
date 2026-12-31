@@ -241,6 +241,31 @@ preparar_dialogo() {
   fi
 }
 
+# Confere os arquivos da voz antes da conversão e registra o motivo da falha
+validar_voz() {
+  local modelo="$1"
+  local config="${modelo}.json"
+  local arquivo=""
+  local motivo=""
+
+  for arquivo in "$modelo" "$config"; do
+    if [ ! -s "$arquivo" ]; then
+      motivo="o arquivo não existe ou está vazio"
+    elif head -c 512 "$arquivo" | grep -aqiE '<!doctype html|<html'; then
+      motivo="o conteúdo do arquivo está incorreto; baixe novamente usando /resolve/ no lugar de /blob/ na URL"
+    elif [ "$arquivo" = "$config" ] && ! python3 -m json.tool "$arquivo" >/dev/null 2>&1; then
+      motivo="o arquivo não contém JSON válido; o download pode ter sido interrompido"
+    fi
+
+    if [ -n "$motivo" ]; then
+      log "ERRO: voz '$(basename "$modelo" .onnx)' inválida: $motivo"
+      log "Arquivo com problema: $arquivo"
+      echo "Consulte o log: $LOG_FILE"
+      return 1
+    fi
+  done
+}
+
 gerar_audio() {
   local arquivo_texto="$1"
   local modelo="$2"
@@ -337,8 +362,8 @@ case "$PIPER_LANGUAGE" in
     DIALOGUE_MODEL_NAME="en_US-bryce-medium"
     ;;
   BR|*)
-    PIPER_MODEL_NAME="pt_BR-faber-medium"
-    DIALOGUE_MODEL_NAME="pt_BR-cadu-medium"
+    PIPER_MODEL_NAME="pt_BR-cadu-medium"
+    DIALOGUE_MODEL_NAME="pt_BR-edresson-medium"
     ;;
 esac
 PIPER_MODEL="${PIPER_MODELS_DIR}/${PIPER_MODEL_NAME}.onnx"
@@ -353,6 +378,13 @@ if [ "$DIALOGUE_MODE" = true ] && [ "$TEXT_ONLY" != true ] && [ ! -f "$DIALOGUE_
   echo "Erro: modelo de diálogo '$DIALOGUE_MODEL_NAME' não encontrado em $PIPER_MODELS_DIR"
   echo "Execute ./setup.sh para instalar as vozes."
   exit 1
+fi
+
+if [ "$TEXT_ONLY" != true ]; then
+  validar_voz "$PIPER_MODEL" || exit 1
+  if [ "$DIALOGUE_MODE" = true ]; then
+    validar_voz "$DIALOGUE_MODEL" || exit 1
+  fi
 fi
 
 if ! preparar_geracao; then
