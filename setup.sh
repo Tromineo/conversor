@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepara o ambiente do conversor.sh. Pode ser executado mais de uma vez.
+# Prepara o ambiente dos scripts de conversão e diálogo. Pode ser executado mais de uma vez.
 
 set -Eeuo pipefail
 
@@ -9,6 +9,7 @@ URL_VOZES="https://huggingface.co/rhasspy/piper-voices/resolve/main"
 VOZES=(
   "pt/pt_BR/faber/medium/pt_BR-faber-medium"
   "pt/pt_BR/cadu/medium/pt_BR-cadu-medium"
+  "pt/pt_BR/edresson/medium/pt_BR-edresson-medium"
   "en/en_US/libritts/high/en_US-libritts-high"
   "en/en_US/bryce/medium/en_US-bryce-medium"
 )
@@ -100,9 +101,9 @@ for voz in "${VOZES[@]}"; do
 done
 
 echo "[4/4] Diretórios e permissões"
-# As pastas AAAA/MM/DD/gen-xxxxx são criadas pelo conversor.sh a cada execução
+# As pastas AAAA/MM/DD/gen-xxxxx são criadas pelos scripts de conversão a cada execução
 mkdir -p "$RAIZ_PROJETO/storage/artifacts"
-chmod +x "$RAIZ_PROJETO/conversor.sh" "$RAIZ_PROJETO/roteirizar.sh"
+chmod +x "$RAIZ_PROJETO/conversor.sh" "$RAIZ_PROJETO/dialogar.sh" "$RAIZ_PROJETO/roteirizar.sh"
 echo "  storage/artifacts: ok"
 
 echo

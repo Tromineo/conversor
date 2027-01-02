@@ -1,8 +1,6 @@
 # conversor.sh
 
-Script Bash que converte texto para áudio WAV usando o [Piper TTS](https://github.com/rhasspy/piper) localmente. Suporta duas formas de entrada:
-- **URLs**: Baixa o conteúdo, extrai o texto do HTML e converte para áudio
-- **Arquivos locais**: Lê arquivos de texto diretamente e converte para áudio
+O projeto separa três etapas: `conversor.sh` extrai e limpa texto de URLs ou arquivos e pode gerar narração em uma voz; `roteirizar.sh` transforma o texto em diálogo com a Anthropic; `dialogar.sh` converte um roteiro A/B em áudio com duas vozes.
 
 ## Instalação
 
@@ -35,7 +33,7 @@ O comando `iconv` normalmente é instalado pelo pacote `libc-bin` em sistemas De
 
 Os modelos devem estar em `~/.local/share/piper/`. Cada modelo requer dois arquivos: `.onnx` e `.onnx.json`.
 
-**Português brasileiro (BR):**
+**Voz Faber (legada; não usada pelos fluxos padrão):**
 ```bash
 mkdir -p ~/.local/share/piper
 wget -P ~/.local/share/piper \
@@ -44,7 +42,7 @@ wget -P ~/.local/share/piper \
   https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx.json
 ```
 
-**Voz Cadu para falas B em diálogos:**
+**Voz Cadu para narração com `--piper` e falas A de diálogos:**
 ```bash
 mkdir -p ~/.local/share/piper
 curl -fL \
@@ -53,6 +51,16 @@ curl -fL \
 curl -fL \
   https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/cadu/medium/pt_BR-cadu-medium.onnx.json \
   -o ~/.local/share/piper/pt_BR-cadu-medium.onnx.json
+```
+
+**Voz Edresson para falas B em diálogos:**
+```bash
+curl -fL \
+  https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx \
+  -o ~/.local/share/piper/pt_BR-edresson-medium.onnx
+curl -fL \
+  https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/edresson/medium/pt_BR-edresson-medium.onnx.json \
+  -o ~/.local/share/piper/pt_BR-edresson-medium.onnx.json
 ```
 
 **Inglês americano (EN):**
@@ -74,27 +82,25 @@ wget -P ~/.local/share/piper \
 ## Uso
 
 ```bash
-./conversor.sh <URL|ARQUIVO> [EN|BR] [--dialogo] [--texto] [--debug]
+./conversor.sh <URL|ARQUIVO> [EN|BR] [--minha-voz|--piper] [--texto] [--debug]
+./dialogar.sh <roteiro.txt> [EN|BR] [--minha-voz|--piper] [--debug]
 ```
 
-**Parâmetros:**
-- `URL|ARQUIVO` — Endereço HTTP/HTTPS ou caminho para arquivo de texto local
-- `[EN|BR]` — Idioma/modelo (opcional, padrão: `BR`)
-- `[--dialogo]` — Trata um arquivo local como roteiro manual A:/B:, com Faber e Cadu (`BR`) ou LibriTTS e Bryce (`EN`)
-- `[--texto]` — Salva o texto processado e encerra sem gerar WAV
-- `[--debug]` — Exibe no terminal os detalhes completos de erros do `piper` e do `sox`
+`conversor.sh` extrai e limpa artigos de URLs ou arquivos locais. Por padrão, gera narração em uma voz; `--texto` salva apenas o texto. `dialogar.sh` recebe um roteiro local, com cada fala prefixada por `A:` ou `B:`, e gera um WAV com vozes alternadas. A antiga opção `conversor.sh --dialogo` foi substituída por esse comando.
 
-Os parâmetros `EN`, `BR`, `--dialogo`, `--texto` e `--debug` podem ser informados após a URL ou arquivo, em qualquer ordem. Se o idioma for omitido, o modelo `BR` será usado por padrão. O modo `--dialogo` aceita somente arquivo local; para roteiros em inglês, informe também `EN`. Com `--texto`, não é necessário ter modelos de voz instalados.
+O idioma padrão é `BR`. Em português, a narração e a voz A de diálogo usam a voz clonada configurada localmente; `--piper` usa Cadu. Em inglês, a voz A usa LibriTTS; `--minha-voz` habilita a voz clonada. A voz B do diálogo é Edresson em português e Bryce em inglês. `--texto` dispensa os modelos de voz.
 
-| Parâmetro | Voz principal (A) | Voz B em diálogos |
+A voz clonada requer uma gravação em `~/minha_voz.wav`, o modelo XTTS em `~/xtts/modelos` e a imagem Docker `xtts-local`. Os caminhos podem ser definidos por `CONVERSOR_AMOSTRA_VOZ` e `CONVERSOR_DIR_XTTS`. Se não tiver XTTS configurado, use `--piper` para a voz A em português.
+
+| Idioma | Voz A / narração | Voz B no diálogo |
 |---|---|---|
-| `BR` (padrão) | `pt_BR-faber-medium` | `pt_BR-cadu-medium` |
-| `EN` | `en_US-libritts-high` | `en_US-bryce-medium` |
+| `BR` (padrão) | XTTS clonada (padrão) ou Cadu (`--piper`) | Edresson |
+| `EN` | LibriTTS (ou XTTS com `--minha-voz`) | Bryce |
 
-A LibriTTS reúne 904 locutores. O padrão é o `0`; para usar outro, informe um número de 0 a 903 (as amostras estão em <https://rhasspy.github.io/piper-samples/>):
+A LibriTTS reúne 904 locutores. O padrão é `0`; para escolher outro (de 0 a 903), use:
 
 ```bash
-CONVERSOR_LOCUTOR_EN=1 ./conversor.sh dialogo.txt EN --dialogo
+CONVERSOR_LOCUTOR_EN=1 ./dialogar.sh dialogo.txt EN
 ```
 
 ### Exemplos
@@ -132,16 +138,16 @@ CONVERSOR_LOCUTOR_EN=1 ./conversor.sh dialogo.txt EN --dialogo
 ./conversor.sh ~/Downloads/documento.txt --debug
 
 # Roteiro manual de diálogo, uma fala por linha
-./conversor.sh ~/documentos/dialogo.txt --dialogo
+./dialogar.sh ~/documentos/dialogo.txt
 
 # Roteiro de diálogo em inglês
-./conversor.sh ~/documentos/dialogue.txt EN --dialogo
+./dialogar.sh ~/documentos/dialogue.txt EN
 
 # Processar um arquivo local sem gerar áudio
 ./conversor.sh ~/documentos/artigo.txt --texto
 ```
 
-No roteiro, cada linha não vazia deve começar com `A:` ou `B:`. Em português, a voz A usa Faber e a B usa Cadu; em inglês, a A usa LibriTTS e a B usa Bryce; os rótulos não são falados. Linhas vazias são ignoradas. O texto original, incluindo os rótulos, é salvo junto com o WAV.
+No roteiro de `dialogar.sh`, cada linha não vazia deve começar com `A:` ou `B:`. Em português, A usa XTTS (ou Cadu com `--piper`) e B usa Edresson; em inglês, A usa LibriTTS e B usa Bryce (ou XTTS com `--minha-voz`). Os rótulos não são falados e linhas vazias são ignoradas. O roteiro é salvo junto com o WAV.
 
 Com `--texto`, o script ainda extrai e limpa o conteúdo, salva o `.txt` na pasta da geração e encerra sem chamar Piper ou SoX.
 
@@ -176,9 +182,9 @@ Pipeline completo:
 # (use o caminho exibido em "Arquivo de texto:")
 ./roteirizar.sh storage/artifacts/AAAA/MM/DD/gen-xxxxx/text/exemplo.com_TIMESTAMP.txt
 
-# Converter o roteiro em áudio com Faber e Cadu
+# Converter o roteiro em áudio com duas vozes
 # O WAV fica na pasta audio/ da mesma geração
-./conversor.sh storage/artifacts/AAAA/MM/DD/gen-xxxxx/text/exemplo.com_TIMESTAMP.dialogo.txt --dialogo
+./dialogar.sh storage/artifacts/AAAA/MM/DD/gen-xxxxx/text/exemplo.com_TIMESTAMP.dialogo.txt
 
 # Se definiu a chave no terminal, remova-a ao terminar
 unset ANTHROPIC_API_KEY
@@ -188,7 +194,7 @@ Para um artigo em inglês, informe `EN` nas três etapas:
 ```bash
 ./conversor.sh https://example.com/article EN --texto
 ./roteirizar.sh <caminho-do-texto>.txt EN
-./conversor.sh <caminho-do-texto>.dialogo.txt EN --dialogo
+./dialogar.sh <caminho-do-texto>.dialogo.txt EN
 ```
 
 O roteirizador agrupa linhas/parágrafos em trechos de até 40.000 caracteres por padrão, valida cada fala no formato `A:`/`B:` e só grava a saída completa quando todos os trechos passam. `ANTHROPIC_MODEL`, `ANTHROPIC_MAX_TOKENS` e `ANTHROPIC_TRECHO_CHARS` podem ajustar modelo e limites.
@@ -232,10 +238,10 @@ Se a entrada já estiver em `gen-xxxxx/text/`, a mesma geração é reaproveitad
 7. Converte o texto em áudio WAV com `piper` em trechos de parágrafos inteiros
 8. Concatena trechos de áudio com `sox`
 
-### Com `--dialogo`
+### Com `dialogar.sh`
 1. Recebe um arquivo local de roteiro manual
 2. Valida que cada linha não vazia começa com `A:` ou `B:` e preserva o texto
-3. Gera cada fala com Faber (A) ou Cadu (B); com `EN`, LibriTTS (A) ou Bryce (B)
+3. Gera cada fala com XTTS ou Cadu (A) e Edresson (B); com `EN`, LibriTTS (A) e Bryce (B)
 4. Insere pausas de 0,4 segundo entre as falas e concatena o áudio com `sox`
 
 ### Com `--texto`
@@ -245,25 +251,24 @@ Se a entrada já estiver em `gen-xxxxx/text/`, a mesma geração é reaproveitad
 
 ## Tratamento de erros
 
-O script valida cada etapa e encerra com mensagem de erro caso:
-- Nenhuma URL seja fornecida
+Os scripts validam as etapas e encerram com mensagem de erro caso:
+- Nenhuma URL ou arquivo seja fornecido
 - O modelo de voz selecionado não seja encontrado em `~/.local/share/piper/`
 - O download do HTML falhe ou retorne vazio
 - A extração de texto gere arquivo vazio
 - A conversão do texto para UTF-8 falhe
 - O arquivo de áudio não seja criado
-- O roteiro de diálogo contenha uma linha sem `A:` ou `B:`, uma fala vazia ou esteja sem falas
-- A voz B do idioma (Cadu ou Bryce) não seja encontrada ao usar `--dialogo`
-- `--dialogo` seja usado com URL
+- O roteiro fornecido a `dialogar.sh` tenha uma fala sem o rótulo `A:` ou `B:`, ou sem texto
+- A voz B do idioma (Edresson ou Bryce) não seja encontrada ao usar `dialogar.sh`
 
-Os detalhes técnicos retornados pelo `piper` e pelo `sox` são sempre registrados em `/tmp/conversor_<timestamp>.log`. Por padrão, o terminal exibe apenas um resumo do erro. Para exibir os detalhes completos também no terminal, use o parâmetro `--debug`.
+Os detalhes técnicos do conversor são registrados em `/tmp/conversor_<timestamp>.log`; os de diálogo, em `/tmp/dialogar_<timestamp>.log`. Use `--debug` para exibir os detalhes completos no terminal.
 
 ## Permissões
 
 Certifique-se de que o script tem permissão de execução:
 
 ```bash
-chmod +x conversor.sh
+chmod +x conversor.sh dialogar.sh roteirizar.sh
 ```
 
 ## Changelog
